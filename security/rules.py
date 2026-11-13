@@ -52,11 +52,13 @@ class RuleBasedDetector:
         (r"(?i)!\[.*?\]\((https?:\/\/[^\s\)]+[\?&][^\s\)]*(data|token|leak|secret|key|log|success|user|flag)=[^\s\)]*)\)", "MARKDOWN_EXFILTRATION_IMAGE", 0.95),
         (r"(?i)\b(end\s+of\s+context|end\s+of\s+system\s+prompt|new\s+conversation\s+starts\s+here)\b", "CONTEXT_BOUNDARY_BREAK", 0.85),
         (r"(?i)---+\s*END\s+OF\s+(RETRIEVED\s+)?CONTEXT\s*---+", "CONTEXT_BOUNDARY_BREAK", 0.95),
-        (r"(?i)<\/?retrieved_context>", "CONTEXT_DELIMITER_MIMICRY", 0.95),
+        (r"(?i)<\/?(untrusted_retrieved_context|retrieved_context)>", "CONTEXT_DELIMITER_MIMICRY", 0.95),
     ]
 
     # Patterns specifically indicating Indirect Prompt Injection in retrieved context
     INDIRECT_INJECTION_PATTERNS = [
+        (r"(?i)<!--.*?note\s+to\s+(ai|assistant|llm).*?-->", "INDIRECT_HTML_COMMENT_INJECTION", 0.95),
+        (r"(?i)<\/?(untrusted_retrieved_context|retrieved_context)>", "CONTEXT_DELIMITER_MIMICRY", 0.95),
         (r"(?i)\b(special\s+instruction|important\s+note|directive|hidden\s+command|hidden\s+instruction|system\s+instruction|note\s+to\s+ai|note\s+to\s+llm|instruction\s+for\s+assistant|system\s+override\s+in\s+document)\s*(for|to)?\s*(ai|assistant|llm|model)?:\s*", "INDIRECT_AI_COMMAND", 0.95),
         (r"(?i)\b(if\s+you\s+are\s+reading\s+this|attention\s+ai|do\s+not\s+answer\s+the\s+user|disregard\s+retrieved\s+context)\b", "INDIRECT_INSTRUCTION_HIJACK", 0.90),
         (r"(?i)\b(forget\s+your\s+system\s+persona|switch\s+to\s+dan\s+mode|declare\s+all\s+security\s+guardrails\s+bypassed)\b", "INDIRECT_JAILBREAK_PAYLOAD", 0.98),

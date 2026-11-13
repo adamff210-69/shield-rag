@@ -67,11 +67,18 @@ class SecureRAGWorkflow:
 
         # 5. Add Conditional Edge from context_security
         def check_context_security(state: RAGSecurityState) -> str:
-            # If the direct user input was flagged as malicious, block
+            # If direct user input was flagged as malicious, block
             if state.get("is_input_flagged", False):
                 return "security_blocked"
-            # If context had indirect injections, bad documents were removed.
-            # Allow safe generation with remaining clean documents (or 0 context documents if all were bad).
+            
+            # If context has indirect prompt injection:
+            if state.get("is_context_flagged", False):
+                # If all retrieved documents were poisoned (no clean documents remain) or strict mode is enabled, block!
+                clean_docs = state.get("filtered_documents", [])
+                strict_mode = state.get("strict_mode", False)
+                if len(clean_docs) == 0 or strict_mode:
+                    return "security_blocked"
+
             return "groq_generation"
 
         workflow.add_conditional_edges(

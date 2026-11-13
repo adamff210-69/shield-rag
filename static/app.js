@@ -827,6 +827,25 @@ async function loadInitialAppData() {
     try {
         const res = await fetch("/api/health");
         const health = await res.json();
+        
+        // Update API key status indicator from .env configuration
+        const indicator = document.getElementById("apiKeyEnvIndicator");
+        const input = document.getElementById("settingsGroqKeyInput");
+        if (health && health.groq_api_key_configured) {
+            if (indicator) {
+                indicator.textContent = "API key automatically active via .env (UI override optional)";
+                indicator.className = "text-[11px] text-[#4ADE80] mt-1 block";
+            }
+            if (input && !input.value) {
+                input.placeholder = "Configured via .env (leave blank to use default, or enter override)";
+            }
+        } else {
+            if (indicator) {
+                indicator.textContent = "No .env key detected - enter Groq API key (console.groq.com)";
+                indicator.className = "text-[11px] text-[#EAB308] mt-1 block";
+            }
+        }
+
         await refreshKnowledgeBaseTable();
     } catch (e) {
         console.warn("Initial load warning:", e);

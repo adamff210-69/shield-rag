@@ -429,11 +429,11 @@
                         <h4 class="font-semibold text-sm text-[#FFFFFF] border-b border-[#202020] pb-2">LLM Engine Configuration</h4>
                         <div>
                             <div class="flex items-center justify-between mb-1">
-                                <label class="text-[#A0A0A0]">Groq API Key (gsk_...)</label>
+                                <label class="text-[#A0A0A0]">Groq API Key (Optional override)</label>
                                 <button onclick="loadGroqModels()" class="text-[11px] text-[#FFFFFF] hover:underline font-medium"><i class="fa-solid fa-rotate text-[10px] mr-1"></i>Fetch Models</button>
                             </div>
-                            <input type="password" id="settingsGroqKeyInput" onchange="loadGroqModels()" placeholder="gsk_..." class="w-full bg-[#050505] border border-[#202020] rounded-md px-3 py-2 text-[#FFFFFF] outline-none focus:border-[#303030]">
-                            <span class="text-[11px] text-[#666666] mt-1 block">Free API key at console.groq.com</span>
+                            <input type="password" id="settingsGroqKeyInput" onchange="loadGroqModels()" placeholder="Configured via .env (leave blank or enter override)" class="w-full bg-[#050505] border border-[#202020] rounded-md px-3 py-2 text-[#FFFFFF] outline-none focus:border-[#303030]">
+                            <span id="apiKeyEnvIndicator" class="text-[11px] text-[#4ADE80] mt-1 block">API Key automatically loaded from .env (UI override is optional)</span>
                         </div>
                         <div>
                             <div class="flex items-center justify-between mb-1">

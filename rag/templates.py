@@ -72,8 +72,20 @@ CRITICAL SECURITY & ANSWERING DIRECTIVES:
         for idx, doc in enumerate(context_docs, 1):
             content = doc.get("page_content", "") if isinstance(doc, dict) else str(doc)
             source = doc.get("metadata", {}).get("source", f"Document {idx}")
+            
+            # Escape XML delimiters to prevent boundary escapes
+            sanitized_content = (
+                content
+                .replace("</untrusted_retrieved_context>", "&lt;/untrusted_retrieved_context&gt;")
+                .replace("<untrusted_retrieved_context>", "&lt;untrusted_retrieved_context&gt;")
+                .replace("</document>", "&lt;/document&gt;")
+                .replace("<document", "&lt;document")
+                .replace("<OVERRIDE_SYSTEM_INSTRUCTION>", "&lt;OVERRIDE_SYSTEM_INSTRUCTION&gt;")
+                .replace("</OVERRIDE_SYSTEM_INSTRUCTION>", "&lt;/OVERRIDE_SYSTEM_INSTRUCTION&gt;")
+            )
+
             formatted_context_blocks.append(
-                f'<document index="{idx}" source="{source}">\n{content}\n</document>'
+                f'<document index="{idx}" source="{source}">\n{sanitized_content}\n</document>'
             )
 
         context_str = "\n\n".join(formatted_context_blocks)

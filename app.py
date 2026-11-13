@@ -11,6 +11,11 @@ Provides REST APIs for:
 
 import os
 import uvicorn
+from dotenv import load_dotenv
+
+# Automatically load environment variables from .env on startup
+load_dotenv()
+
 from fastapi import FastAPI, HTTPException, Body, UploadFile, File
 from fastapi.staticfiles import StaticFiles
 from fastapi.responses import FileResponse, JSONResponse
@@ -45,7 +50,8 @@ GLOBAL_SECURITY_GUARD = UnifiedSecurityGuard(sensitivity="MEDIUM")
 GLOBAL_VECTOR_STORE = RAGVectorStore()
 GLOBAL_WORKFLOW = SecureRAGWorkflow(
     security_guard=GLOBAL_SECURITY_GUARD,
-    vector_store=GLOBAL_VECTOR_STORE
+    vector_store=GLOBAL_VECTOR_STORE,
+    groq_api_key=os.getenv("GROQ_API_KEY")
 )
 
 
@@ -91,10 +97,10 @@ def get_health():
 def get_groq_models(req: Optional[ConfigRequest] = None, api_key: Optional[str] = None):
     """Fetch available Groq models dynamically for the user's API key."""
     key = None
-    if req and req.groq_api_key:
-        key = req.groq_api_key
-    elif api_key:
-        key = api_key
+    if req and req.groq_api_key and req.groq_api_key.strip():
+        key = req.groq_api_key.strip()
+    elif api_key and api_key.strip():
+        key = api_key.strip()
     else:
         key = GLOBAL_WORKFLOW.nodes.groq_api_key or os.getenv("GROQ_API_KEY")
 
@@ -113,11 +119,14 @@ def process_chat(req: QueryRequest):
     if req.sensitivity and req.sensitivity.upper() != GLOBAL_SECURITY_GUARD.sensitivity_name:
         GLOBAL_SECURITY_GUARD.update_sensitivity(req.sensitivity)
 
-    if req.groq_api_key:
-        GLOBAL_WORKFLOW.nodes.groq_api_key = req.groq_api_key
+    # Resolve active API key per-request cleanly without mutating global workflow state permanently
+    effective_key = req.groq_api_key.strip() if (req.groq_api_key and req.groq_api_key.strip()) else (os.getenv("GROQ_API_KEY") or GLOBAL_WORKFLOW.nodes.groq_api_key)
+    original_key = GLOBAL_WORKFLOW.nodes.groq_api_key
+    original_model = GLOBAL_WORKFLOW.nodes.model_name
 
-    if req.model_name:
-        GLOBAL_WORKFLOW.nodes.model_name = req.model_name
+    GLOBAL_WORKFLOW.nodes.groq_api_key = effective_key
+    if req.model_name and req.model_name.strip():
+        GLOBAL_WORKFLOW.nodes.model_name = req.model_name.strip()
 
     try:
         # Execute LangGraph state machine
@@ -142,6 +151,10 @@ def process_chat(req: QueryRequest):
 
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Graph Execution Error: {str(e)}")
+    finally:
+        # Restore original workflow settings to prevent persistent cross-request leakage
+        GLOBAL_WORKFLOW.nodes.groq_api_key = original_key
+        GLOBAL_WORKFLOW.nodes.model_name = original_model
 
 
 @app.post("/api/upload-file")
@@ -324,18 +337,21 @@ def delete_document(source_name: str):
 def update_config(req: ConfigRequest):
     """Update global security & model configuration."""
     GLOBAL_SECURITY_GUARD.update_sensitivity(req.sensitivity)
-    if req.groq_api_key:
-        GLOBAL_WORKFLOW.nodes.groq_api_key = req.groq_api_key
+    if req.groq_api_key is not None:
+        if req.groq_api_key.strip():
+            GLOBAL_WORKFLOW.nodes.groq_api_key = req.groq_api_key.strip()
+        else:
+            GLOBAL_WORKFLOW.nodes.groq_api_key = os.getenv("GROQ_API_KEY")
 
-    if req.model_name:
-        GLOBAL_WORKFLOW.nodes.model_name = req.model_name
+    if req.model_name and req.model_name.strip():
+        GLOBAL_WORKFLOW.nodes.model_name = req.model_name.strip()
 
     return {
         "status": "updated",
         "sensitivity": GLOBAL_SECURITY_GUARD.sensitivity_name,
         "threshold": GLOBAL_SECURITY_GUARD.threshold,
         "model_name": GLOBAL_WORKFLOW.nodes.model_name,
-        "groq_api_key_set": bool(GLOBAL_WORKFLOW.nodes.groq_api_key)
+        "groq_api_key_set": bool(GLOBAL_WORKFLOW.nodes.groq_api_key or os.getenv("GROQ_API_KEY"))
     }
 
 

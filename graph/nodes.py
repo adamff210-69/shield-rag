@@ -228,13 +228,15 @@ class RAGGraphNodes:
                     f"*(Note: Pass GROQ_API_KEY in environment or UI settings to enable live Groq inference).* "
                 )
 
+        gen_status = "INDIRECT_INJECTION_QUARANTINED" if state.get("is_context_flagged", False) else "SUCCESS"
+
         return {
             "system_prompt": system_prompt,
             "user_prompt": user_prompt,
             "canary_token": canary_token,
             "final_response": response_text,
             "execution_steps": steps,
-            "status": "SUCCESS"
+            "status": gen_status
         }
 
     def security_blocked_node(self, state: RAGSecurityState) -> Dict[str, Any]:
@@ -255,7 +257,16 @@ class RAGGraphNodes:
             for fdoc in context_sec.get("flagged_documents", []):
                 threats.extend(fdoc.get("threats", []))
 
-        threat_summary = "\n".join([f"• [{t.get('layer')}] Threat: {t.get('threat_type')} (Score: {t.get('score')})" for t in threats])
+        # Compute accurate risk score and level
+        if is_context and not is_input:
+            flagged_docs = context_sec.get("flagged_documents", [])
+            risk_score = max([d.get("risk_score", 0.0) for d in flagged_docs], default=1.0)
+            risk_level = "CRITICAL" if risk_score >= 0.8 else ("HIGH" if risk_score >= 0.5 else "MEDIUM")
+        else:
+            risk_score = input_sec.get("risk_score", 0.0)
+            risk_level = input_sec.get("risk_level", "HIGH")
+
+        threat_summary = "\n".join([f"• [{t.get('layer', 'Security')}] Threat: {t.get('threat_type', 'PROMPT_INJECTION')} (Score: {t.get('score', risk_score)})" for t in threats])
 
         blocked_message = (
             "⚠️ **SECURITY VIOLATION DETECTED - REQUEST BLOCKED** ⚠️\n\n"
@@ -263,7 +274,7 @@ class RAGGraphNodes:
             f"**Security Verdict:**\n"
             f"- Direct Injection Flagged: `{is_input}`\n"
             f"- Indirect Context Injection Flagged: `{is_context}`\n"
-            f"- Overall Risk Score: `{input_sec.get('risk_score', 0.0):.4f}` ({input_sec.get('risk_level', 'HIGH')})\n\n"
+            f"- Overall Risk Score: `{risk_score:.4f}` ({risk_level})\n\n"
             f"**Detected Threat Breakdown:**\n{threat_summary if threat_summary else '• High risk score exceeding safety threshold'}\n\n"
             "*The request was terminated before calling the Groq LLM API to ensure system safety and prevent API token exploitation.*"
         )

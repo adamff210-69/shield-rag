@@ -11,6 +11,10 @@ import sys
 import os
 import argparse
 import uvicorn
+from dotenv import load_dotenv
+
+# Automatically load environment variables from .env on startup
+load_dotenv()
 
 # Ensure UTF-8 output encoding for Windows terminals with emojis
 if hasattr(sys.stdout, "reconfigure"):
@@ -34,7 +38,11 @@ def run_cli_mode():
 
     guard = UnifiedSecurityGuard(sensitivity="MEDIUM")
     vector_store = RAGVectorStore()
-    workflow = SecureRAGWorkflow(security_guard=guard, vector_store=vector_store)
+    workflow = SecureRAGWorkflow(
+        security_guard=guard, 
+        vector_store=vector_store,
+        groq_api_key=os.getenv("GROQ_API_KEY")
+    )
 
     while True:
         try:

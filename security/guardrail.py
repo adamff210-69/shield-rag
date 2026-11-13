@@ -166,20 +166,26 @@ class UnifiedSecurityGuard:
                 (self.weight_model2 * m2_score)
             )
 
-            # Single layer override if any layer detects threat >= self.threshold
-            max_single = max(r_score, m1_score, m2_score)
-            if max_single >= self.threshold:
-                doc_risk = max(doc_risk, max_single)
+            # Consensus & single-layer override for context documents:
+            # Rule engine triggers are highly specific regex patterns -> direct override
+            if r_score >= self.threshold:
+                doc_risk = max(doc_risk, r_score)
+            # ML Model overrides require either mutual ML corroboration or rule correlation
+            # to prevent false positives on benign documentation containing words like "instructions"
+            elif m1_score >= self.threshold and (m2_score >= 0.30 or r_score >= 0.20):
+                doc_risk = max(doc_risk, m1_score)
+            elif m2_score >= self.threshold and (m1_score >= 0.30 or r_score >= 0.20):
+                doc_risk = max(doc_risk, m2_score)
 
             doc_threats = list(rules_res.get("detected_threats", []))
-            if model1_res.get("is_flagged"):
+            if model1_res.get("is_flagged") and (m1_score >= self.threshold and doc_risk >= self.threshold):
                 doc_threats.append({
                     "layer": "Model1_Transformer",
                     "threat_type": "INDIRECT_MODEL1_INJECTION_DETECTED",
                     "score": m1_score,
                     "matched_sample": "Neural network flagged indirect prompt injection pattern"
                 })
-            if model2_res.get("is_flagged"):
+            if model2_res.get("is_flagged") and (m2_score >= self.threshold and doc_risk >= self.threshold):
                 doc_threats.append({
                     "layer": "Model2_Embedding",
                     "threat_type": "INDIRECT_MODEL2_VECTOR_SIMILARITY",
