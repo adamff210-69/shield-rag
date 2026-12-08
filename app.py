@@ -15,6 +15,7 @@ from dotenv import load_dotenv
 
 # Automatically load environment variables from .env on startup
 load_dotenv()
+load_dotenv(override=True)
 
 from fastapi import FastAPI, HTTPException, Body, UploadFile, File
 from fastapi.staticfiles import StaticFiles
@@ -27,6 +28,7 @@ from security.guardrail import UnifiedSecurityGuard
 from rag.vector_store import RAGVectorStore
 from rag.groq_client import fetch_groq_models
 from rag.parser import parse_document_text
+from rag.key_manager import GLOBAL_KEY_POOL, mask_key
 from graph.workflow import SecureRAGWorkflow
 
 # Initialize FastAPI App
@@ -83,13 +85,16 @@ class ConfigRequest(BaseModel):
 @app.api_route("/api/health", methods=["GET", "HEAD"])
 def get_health():
     """Returns application health and vector store stats."""
+    configured_keys = GLOBAL_KEY_POOL.get_configured_keys(GLOBAL_WORKFLOW.nodes.groq_api_key)
     return {
         "status": "healthy",
         "vector_store_chunks": len(GLOBAL_VECTOR_STORE.chunks),
         "security_sensitivity": GLOBAL_SECURITY_GUARD.sensitivity_name,
         "security_threshold": GLOBAL_SECURITY_GUARD.threshold,
         "active_model": GLOBAL_WORKFLOW.nodes.model_name,
-        "groq_api_key_configured": bool(GLOBAL_WORKFLOW.nodes.groq_api_key or os.getenv("GROQ_API_KEY"))
+        "groq_api_key_configured": len(configured_keys) > 0,
+        "groq_keys_count": len(configured_keys),
+        "active_key_masked": mask_key(configured_keys[0]) if configured_keys else None
     }
 
 
@@ -102,7 +107,8 @@ def get_groq_models(req: Optional[ConfigRequest] = None, api_key: Optional[str] 
     elif api_key and api_key.strip():
         key = api_key.strip()
     else:
-        key = GLOBAL_WORKFLOW.nodes.groq_api_key or os.getenv("GROQ_API_KEY")
+        keys = GLOBAL_KEY_POOL.get_available_keys(GLOBAL_WORKFLOW.nodes.groq_api_key)
+        key = keys[0] if keys else None
 
     result = fetch_groq_models(key)
     result["active_model"] = GLOBAL_WORKFLOW.nodes.model_name

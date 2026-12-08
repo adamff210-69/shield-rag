@@ -288,6 +288,34 @@ class TestEnvAndApiKeyHandling:
         wf = SecureRAGWorkflow(groq_api_key=custom_key)
         assert wf.nodes.groq_api_key == custom_key, "Explicit UI key must override .env key"
 
+    def test_key_pool_parses_multi_keys_and_fallbacks(self):
+        """Verifies that GroqKeyPool parses multiple comma-separated keys and fallback variables."""
+        from rag.key_manager import GroqKeyPool, is_rate_limit_error, mask_key
+        pool = GroqKeyPool()
+        keys = pool.get_configured_keys("gsk_key1, gsk_key2; gsk_key3")
+        assert "gsk_key1" in keys
+        assert "gsk_key2" in keys
+        assert "gsk_key3" in keys
+        assert len(keys) >= 3
+
+    def test_rate_limit_error_detection_and_cooldown(self):
+        """Verifies that rate limit exceptions are recognized and cooled down."""
+        from rag.key_manager import GroqKeyPool, is_rate_limit_error, mask_key
+        pool = GroqKeyPool(cooldown_seconds=10)
+        err = Exception("Error code: 429 - {'error': {'message': 'Rate limit reached for model llama-3.3-70b-versatile in organization org: Limit 6000 TPM'}}")
+        assert is_rate_limit_error(err) is True
+        
+        test_k1 = "gsk_rate_limited_key_1"
+        test_k2 = "gsk_healthy_backup_key_2"
+        pool.mark_key_rate_limited(test_k1)
+        assert pool.is_key_cooling_down(test_k1) is True
+        assert pool.is_key_cooling_down(test_k2) is False
+
+        avail = pool.get_available_keys(f"{test_k1}, {test_k2}")
+        # Healthy key must be prioritized first before cooling key
+        assert avail[0] == test_k2
+        assert mask_key(test_k1).startswith("gsk_")
+
 
 class TestEndToEndIndirectInjectionWorkflow:
     """Verifies R1 & R3: End-to-end LangGraph RAG detection and blocking of indirect prompt injections."""

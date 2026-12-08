@@ -90,10 +90,14 @@ d:\New folder (2)\
 ### 1. Prerequisites
 Ensure Python 3.10+ is installed.
 
-### 2. Set Up Environment Variables (Optional for Live Groq Calls)
-Copy `.env.example` to `.env` or set your `GROQ_API_KEY`:
+### 2. Set Up Environment Variables (Multi-Key & Rate-Limit Fallback Supported)
+Set your `GROQ_API_KEY` in `.env`. You can provide multiple keys separated by commas for automatic failover when rate limits (HTTP 429) occur:
 ```bash
-export GROQ_API_KEY="gsk_..."
+# Single key or comma-separated list of keys for automatic failover:
+GROQ_API_KEY="gsk_key1, gsk_key2, gsk_key3"
+
+# Or dedicated fallback variables:
+GROQ_FALLBACK_KEYS="gsk_backup1, gsk_backup2"
 ```
 *(Note: If no API key is set, the application operates in **Demo Mode**).*
 

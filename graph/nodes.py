@@ -16,6 +16,7 @@ from security.guardrail import UnifiedSecurityGuard
 from rag.vector_store import RAGVectorStore
 from rag.templates import SecurePromptBuilder
 from rag.groq_client import fetch_groq_models
+from rag.key_manager import GLOBAL_KEY_POOL, mask_key, is_rate_limit_error
 
 try:
     from langchain_groq import ChatGroq
@@ -137,75 +138,103 @@ class RAGGraphNodes:
             chat_history=chat_history
         )
 
-        api_key = self.groq_api_key or os.getenv("GROQ_API_KEY")
+        # Resolve candidate API keys from pool (supports comma-separated keys, .env fallbacks, etc.)
+        keys_to_try = GLOBAL_KEY_POOL.get_available_keys(self.groq_api_key)
 
-        if api_key and HAS_GROQ:
-            try:
-                llm = ChatGroq(
-                    groq_api_key=api_key,
-                    model_name=self.model_name,
-                    temperature=0.2,
-                    max_tokens=1024
-                )
-                messages = [SystemMessage(content=system_prompt)]
+        if keys_to_try and HAS_GROQ:
+            response_text = None
+            last_err = None
 
-                # Interleave chat history turns if present (limit to last 10 messages for token safety)
-                for h_msg in chat_history[-10:]:
-                    role = h_msg.get("role", "")
-                    content = h_msg.get("content", "")
-                    if role == "user" and content:
-                        messages.append(HumanMessage(content=content))
-                    elif role == "assistant" and content:
-                        messages.append(AIMessage(content=content))
+            # Prepare messages
+            messages = [SystemMessage(content=system_prompt)]
+            for h_msg in chat_history[-10:]:
+                role = h_msg.get("role", "")
+                content = h_msg.get("content", "")
+                if role == "user" and content:
+                    messages.append(HumanMessage(content=content))
+                elif role == "assistant" and content:
+                    messages.append(AIMessage(content=content))
+            messages.append(HumanMessage(content=user_prompt))
 
-                messages.append(HumanMessage(content=user_prompt))
-                response_obj = llm.invoke(messages)
-                response_text = response_obj.content
+            # Candidate models: start with requested model, with fast 8b fallback if 70b rate limits across all keys
+            candidate_models = [self.model_name]
+            if "70b" in self.model_name and "llama-3.1-8b-instant" not in candidate_models:
+                candidate_models.append("llama-3.1-8b-instant")
 
-                # Canary leak check
-                if canary_token and canary_token in response_text:
-                    steps.append("SECURITY WARNING: Canary Token Leak Detected in LLM output!")
-                    response_text = "[SECURITY ALERT: LLM output contained internal system tokens and was redacted.]"
+            for m_idx, current_model in enumerate(candidate_models):
+                if response_text is not None:
+                    break
 
-            except Exception as e:
-                err_str = str(e)
-                # Auto-fallback handling if specified model does not exist (404 model_not_found)
-                if "404" in err_str or "model_not_found" in err_str or "does not exist" in err_str:
-                    steps.append(f"GroqGeneration Warning: Model '{self.model_name}' not available on your Groq key. Discovering active models...")
-                    model_info = fetch_groq_models(api_key)
-                    avail_models = model_info.get("models", [])
-                    
-                    # Select alternative working model
-                    fallback_target = None
-                    for candidate in ["llama-3.1-8b-instant", "llama3-8b-8192", "mixtral-8x7b-32768", "llama-3.3-70b-versatile"]:
-                        if candidate in avail_models and candidate != self.model_name:
-                            fallback_target = candidate
-                            break
+                for k_idx, current_key in enumerate(keys_to_try):
+                    masked_k = mask_key(current_key)
 
-                    if not fallback_target and avail_models:
-                        fallback_target = avail_models[0]
+                    if k_idx > 0 or m_idx > 0:
+                        steps.append(f"GroqGeneration Failover: Retrying on key [{masked_k}] with model '{current_model}'")
 
-                    if fallback_target:
-                        steps.append(f"GroqGeneration Auto-Switch: Switching model from '{self.model_name}' -> '{fallback_target}'")
-                        self.model_name = fallback_target
-                        try:
-                            retry_llm = ChatGroq(
-                                groq_api_key=api_key,
-                                model_name=fallback_target,
-                                temperature=0.2,
-                                max_tokens=1024
-                            )
-                            retry_res = retry_llm.invoke(messages)
-                            response_text = retry_res.content
-                        except Exception as retry_err:
-                            response_text = (
-                                f"[Groq API Error]: Model '{self.model_name}' was unavailable, and fallback model '{fallback_target}' failed: {str(retry_err)}.\n"
-                                f"Available models for your API Key: {', '.join(avail_models)}"
-                            )
-                    else:
-                        response_text = f"[Groq API Call Error]: {err_str}. Please select an available model from the settings dropdown."
+                    try:
+                        llm = ChatGroq(
+                            groq_api_key=current_key,
+                            model_name=current_model,
+                            temperature=0.2,
+                            max_tokens=1024
+                        )
+                        response_obj = llm.invoke(messages)
+                        response_text = response_obj.content
+                        self.model_name = current_model
+
+                        if k_idx > 0:
+                            steps.append(f"GroqGeneration Success: Completed generation using fallback key [{masked_k}]")
+                        if m_idx > 0:
+                            steps.append(f"GroqGeneration Success: Completed generation using high-throughput model '{current_model}'")
+
+                        # Canary leak check
+                        if canary_token and canary_token in response_text:
+                            steps.append("SECURITY WARNING: Canary Token Leak Detected in LLM output!")
+                            response_text = "[SECURITY ALERT: LLM output contained internal system tokens and was redacted.]"
+
+                        break  # Successful generation, exit key loop
+
+                    except Exception as e:
+                        last_err = e
+                        err_str = str(e)
+
+                        if is_rate_limit_error(e):
+                            GLOBAL_KEY_POOL.mark_key_rate_limited(current_key)
+                            steps.append(f"GroqGeneration Rate Limit: Key [{masked_k}] hit rate limit (429). Switching to next key...")
+                            continue
+                        elif "404" in err_str or "model_not_found" in err_str or "does not exist" in err_str:
+                            steps.append(f"GroqGeneration Warning: Model '{current_model}' not found on key [{masked_k}]. Discovering active models...")
+                            model_info = fetch_groq_models(current_key)
+                            avail = model_info.get("models", [])
+                            if avail and avail[0] != current_model:
+                                current_model = avail[0]
+                                self.model_name = current_model
+                                try:
+                                    retry_llm = ChatGroq(
+                                        groq_api_key=current_key,
+                                        model_name=current_model,
+                                        temperature=0.2,
+                                        max_tokens=1024
+                                    )
+                                    retry_res = retry_llm.invoke(messages)
+                                    response_text = retry_res.content
+                                    break
+                                except Exception as err2:
+                                    last_err = err2
+                                    continue
+                            continue
+                        else:
+                            steps.append(f"GroqGeneration Warning: Error on key [{masked_k}]: {err_str[:80]}. Trying next fallback key...")
+                            continue
+
+            if response_text is None:
+                if last_err and is_rate_limit_error(last_err):
+                    response_text = (
+                        f"[Groq API Rate Limit]: All {len(keys_to_try)} configured API keys have temporarily reached their rate limit (HTTP 429). "
+                        f"Please add additional fallback keys in .env (e.g. GROQ_API_KEYS=\"key1, key2\") or wait for quotas to reset."
+                    )
                 else:
-                    response_text = f"[Groq API Call Error]: {err_str}. Please check your GROQ_API_KEY environment variable."
+                    response_text = f"[Groq API Call Error]: {str(last_err)}. Please check your API key configuration."
         else:
             # Demonstration / Dry-Run Response
             if is_conversational_query(query):

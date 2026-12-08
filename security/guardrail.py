@@ -193,13 +193,32 @@ class UnifiedSecurityGuard:
                     "matched_sample": "Document vector aligned with benchmark injection space"
                 })
 
+            doc_breakdown = {
+                "layer1_rules_score": round(r_score, 4),
+                "layer2_model1_score": round(m1_score, 4),
+                "layer3_model2_score": round(m2_score, 4),
+                "sensitivity": self.sensitivity_name,
+                "threshold": self.threshold
+            }
+
             doc_meta = doc.get("metadata", {}) if isinstance(doc, dict) else {}
             if doc_risk >= self.threshold:
+                if doc_risk >= 0.80:
+                    doc_risk_level = "CRITICAL"
+                elif doc_risk >= 0.50:
+                    doc_risk_level = "HIGH"
+                elif doc_risk >= 0.25:
+                    doc_risk_level = "MEDIUM"
+                else:
+                    doc_risk_level = "LOW"
+
                 flagged_docs.append({
                     "doc_index": idx,
                     "risk_score": round(doc_risk, 4),
+                    "risk_level": doc_risk_level,
+                    "breakdown": doc_breakdown,
                     "threats": doc_threats,
-                    "content_snippet": content[:100] + "...",
+                    "content_snippet": content[:150] + "..." if len(content) > 150 else content,
                     "metadata": doc_meta
                 })
             else:
@@ -207,8 +226,36 @@ class UnifiedSecurityGuard:
 
         scan_time_ms = round((time.time() - start_time) * 1000, 2)
 
+        max_doc_risk = max([d["risk_score"] for d in flagged_docs], default=0.0)
+        if max_doc_risk >= 0.80:
+            context_risk_level = "CRITICAL"
+        elif max_doc_risk >= 0.50:
+            context_risk_level = "HIGH"
+        elif max_doc_risk >= 0.25:
+            context_risk_level = "MEDIUM"
+        else:
+            context_risk_level = "LOW"
+
+        max_r = max([d["breakdown"]["layer1_rules_score"] for d in flagged_docs], default=0.0)
+        max_m1 = max([d["breakdown"]["layer2_model1_score"] for d in flagged_docs], default=0.0)
+        max_m2 = max([d["breakdown"]["layer3_model2_score"] for d in flagged_docs], default=0.0)
+
+        all_threats = []
+        for d in flagged_docs:
+            all_threats.extend(d.get("threats", []))
+
         return {
             "has_indirect_injections": len(flagged_docs) > 0,
+            "risk_score": round(max_doc_risk, 4),
+            "risk_level": context_risk_level,
+            "breakdown": {
+                "layer1_rules_score": round(max_r, 4),
+                "layer2_model1_score": round(max_m1, 4),
+                "layer3_model2_score": round(max_m2, 4),
+                "sensitivity": self.sensitivity_name,
+                "threshold": self.threshold
+            },
+            "threats_detected": all_threats,
             "flagged_doc_count": len(flagged_docs),
             "clean_doc_count": len(clean_docs),
             "clean_documents": clean_docs,
